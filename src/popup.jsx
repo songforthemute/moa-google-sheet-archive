@@ -1,3 +1,6 @@
+import { mergeRereadDraft } from "./editor-draft.js";
+import { adapterForURL, sites } from "./site-registry.js";
+import { manualDraftKey, pageDraftKey, loadDraft, storeDraft, removeDraft } from "./draft-session.js";
 import { ArchiveStart } from "./archive-start.jsx";
 import { newArchivePage, captureArchivePage } from "./free-entry.js";
 import { useAIAvailability } from "./ai-availability.js";
@@ -26,7 +29,7 @@ import {
 } from "@karrotmarket/react-monochrome-icon";
 import { Logo, Button, IconButton, Input, Select, request, sheetURL } from "./common.jsx";
 import {
-  columns, validateDraft, draftTitle, pageLink, sourceOf,
+  columns, validateDraft, draftTitle, pageLink,
   choices,
   tabs,
   parseWon,
@@ -67,7 +70,7 @@ function Popup({ target, openURL }) {
   const [suggestionRevision, setSuggestionRevision] = useState(0);
   const ai = useAIAvailability();
   const [autoAI, setAutoAI] = useState(false);
-  const customKey = "free-entry:" + (target?.id ?? "manual");
+  const customKey = manualDraftKey(target?.id);
   const [inputURL, setInputURL] = useState("");
   const [urlError, setUrlError] = useState("");
   const [modeError, setModeError] = useState("");
@@ -118,7 +121,7 @@ function Popup({ target, openURL }) {
       if (!mounted.current) return;
       const next = newArchivePage(kind,mode,snapshot);
       const nextOp = operation();
-      await chrome.storage.session.set({[customKey]:{d:next.draft,page:next,dirty:[],op:nextOp}});
+      await storeDraft(customKey, { d: next.draft, page: next, dirty: [], op: nextOp });
       cache.current = customKey;
       setSaved(null); setDuplicate(null); setGrant(false); setDirty([]); setOp(nextOp);
       setConfirmReset(false); setChoosing(false); setAutoAI(mode==="ai"); setPage(next); setD(next.draft);
@@ -126,7 +129,7 @@ function Popup({ target, openURL }) {
     finally { setBusy(""); }
   }
   async function restoreOrRead() {
-    const prev = (await chrome.storage.session.get(customKey))[customKey];
+    const prev = await loadDraft(customKey);
     if (prev?.page && (prev.page.mode === "manual" || (target?.url && (prev.page.manualEntry ? prev.page.sourceURL : prev.page.draft.url) === target.url))) {
       cache.current = customKey;
       setOp(prev.op); setDirty(prev.dirty); setPage(prev.page); setD(prev.d); setBusy("");
@@ -146,22 +149,15 @@ function Popup({ target, openURL }) {
         next.manualEntry = page.manualEntry;
         next.sourceURL = page.sourceURL;
       }
-      const key = next.manualEntry ? customKey : "draft:" + target.id + ":" + next.draft.url;
+      const key = next.manualEntry ? customKey : pageDraftKey(target.id, next.draft.url);
       const previous =
         key === cache.current
           ? state.current
-          : (await chrome.storage.session.get(key))[key];
+          : await loadDraft(key);
       if (!mounted.current) return;
-      if (cache.current === customKey && key !== customKey) await chrome.storage.session.remove(customKey);
+      if (cache.current === customKey && key !== customKey) await removeDraft(customKey);
       cache.current = key;
-      const draft = { ...next.draft };
-      if (previous?.d) {
-        for (const field of previous.dirty) draft[field] = previous.d[field];
-        // A place's home and menu tabs expose different details.
-        if (draft.kind === "food")
-          for (const field of ["place", "menu", "cuisine"])
-            if (!previous.dirty.includes(field)) draft[field] ||= previous.d[field];
-      }
+      const draft = mergeRereadDraft(next.draft, previous);
       setGrant(
         next.needsDetailAccess &&
           !(await chrome.permissions.contains({ origins: [mapOrigin] })),
@@ -190,8 +186,7 @@ function Popup({ target, openURL }) {
   }, []);
   useEffect(() => {
     if (rawDraft && cache.current && !saved)
-      chrome.storage.session
-        .set({ [cache.current]: { d: rawDraft, dirty, op, ...(page?.mode || page?.manualEntry ? {page} : {}) } })
+      storeDraft(cache.current, { d: rawDraft, dirty, op, ...(page?.mode || page?.manualEntry ? {page} : {}) })
         .catch(() => {});
   }, [rawDraft, dirty, op, saved, page]);
   function clearMessages() {
@@ -220,7 +215,8 @@ function Popup({ target, openURL }) {
     setSuggestionRevision(n => n + 1);
     clearMessages();
   }
-  const adapterSource = page?.mode === "manual" && sourceOf(target?.url);
+  const pageSite = page && !page.mode ? adapterForURL(page.draft.url) : null;
+  const adapterSource = page?.mode === "manual" && adapterForURL(target?.url);
   async function applyAdapter() {
     setBusy("adapter");
     clearMessages();
@@ -282,7 +278,7 @@ function Popup({ target, openURL }) {
         return;
       }
       setSaved({ ...r, connectionId: connection.id });
-      await chrome.storage.session.remove(cache.current);
+      await removeDraft(cache.current);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -467,7 +463,7 @@ function Popup({ target, openURL }) {
                   {t("링크 열고 읽기")}
                 </Button>
               </form>
-              {(!choosing || sourceOf(target?.url)) && <Button className="retryButton" variant="ghost" disabled={!!busy} onClick={() => {setChoosing(false); setSaved(null); read();}}>{t("다시 읽기")}</Button>}
+              {(!choosing || adapterForURL(target?.url)) && <Button className="retryButton" variant="ghost" disabled={!!busy} onClick={() => {setChoosing(false); setSaved(null); read();}}>{t("다시 읽기")}</Button>}
             </>
           )}
         </main>
@@ -476,8 +472,8 @@ function Popup({ target, openURL }) {
           {adapterSource && (
             <section className="adapterPrompt">
               <div>
-                <strong>{t("{source} 페이지인 것 같아요. 적용할까요?", { source: t(adapterSource) })}</strong>
-                <p>{t(["네이버 지도", "카카오맵", "Google 지도"].includes(adapterSource)
+                <strong>{t("{source} 페이지인 것 같아요. 적용할까요?", { source: t(adapterSource.label) })}</strong>
+                <p>{t(adapterSource.kind === "food"
                   ? "맛집 아카이브로 열고 장소 정보를 채워요." : "상품 정보를 읽어 아카이브에 채워요.")}</p>
               </div>
               <Button size="small" variant="neutralSolid" disabled={!!busy} onClick={applyAdapter}>
@@ -554,13 +550,13 @@ function Popup({ target, openURL }) {
                 <div className="group">
                   {field("place", "식당명")}
                   {field("area", "저장할 지역", {
-                    placeholder: page.source === "Google 지도" ? "지도에 표시된 주소" : "도로명 주소",
+                    placeholder: pageSite === sites.googleMap ? "지도에 표시된 주소" : "도로명 주소",
                   })}
                   {page.address && page.address !== d.area && (
                     <button type="button" className="restoreAddress textbtn"
                       onClick={() => edit("area", page.address)}>
                       <RotateCw size={14} aria-hidden="true" />
-                      {t(page.source === "Google 지도" ? "지도 주소로 복원" : "도로명 주소로 복원")} · {page.address}
+                      {t(pageSite === sites.googleMap ? "지도 주소로 복원" : "도로명 주소로 복원")} · {page.address}
                     </button>
                   )}
                   {page.regions.length > 0 && (
@@ -618,7 +614,7 @@ function Popup({ target, openURL }) {
                     {field("price", "할인가", {
                       inputMode: "numeric",
                       suffix: "원",
-                      placeholder: page.source === "러쉬" ? "미표시" : "판매가 입력",
+                      placeholder: pageSite?.listPriceOnly ? "미표시" : "판매가 입력",
                     })}
                   </div>
                   <div className="discount">

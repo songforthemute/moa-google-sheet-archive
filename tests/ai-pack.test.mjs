@@ -191,3 +191,41 @@ test("both MLC packs exceed WebLLM's 128 MiB runtime fallback", async (t) => {
     false,
   );
 });
+
+test("recommendations reuse cached results and terminate an in-flight worker on cancellation", async t => {
+  const { runSuggestions } = await import("../src/ai-run.js");
+  const { session } = environment(t);
+  await seed(pack.files);
+  navigator.locks = { request: async (_name, _options, callback) => callback({}) };
+  chrome.storage.session.get = async key => ({ [key]: session[key] });
+  chrome.storage.session.set = async values => Object.assign(session, values);
+  chrome.runtime = { getURL: path => path };
+  delete session[cacheKey];
+
+  let workers = 0;
+  let terminated = 0;
+  const started = Promise.withResolvers();
+  const originalWorker = globalThis.Worker;
+  t.after(() => { globalThis.Worker = originalWorker; });
+  globalThis.Worker = class {
+    postMessage() {
+      workers++;
+      if (workers === 1) queueMicrotask(() => this.onmessage({ data: { text: '{"title":"괴물"}' } }));
+      else started.resolve();
+    }
+    terminate() { terminated++; }
+  };
+  const controller = new AbortController();
+  const input = { pack, kind: "film", fields: ["title"], lines: ["괴물"], allowedChoices: { major: [] }, signal: controller.signal };
+  const first = await runSuggestions(input);
+  assert.equal(first.title.value, "괴물");
+  assert.deepEqual(await runSuggestions(input), first);
+  assert.equal(workers, 1);
+  const cached = structuredClone(session[cacheKey]);
+  const pending = runSuggestions({ ...input, lines: ["기생충"] });
+  await started.promise;
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(terminated, 2);
+  assert.deepEqual(session[cacheKey], cached);
+});

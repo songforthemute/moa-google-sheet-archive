@@ -1,4 +1,5 @@
-import { choices, parseWon, sourceOf } from "./model.js";
+import { adapterForURL } from "./site-registry.js";
+import { choices, parseWon } from "./model.js";
 
 const product = ["name", "brand", "option", "list", "price"];
 const candidates = {
@@ -9,9 +10,10 @@ const candidates = {
 };
 
 export function suggestionFields(draft, dirty, evidenceURL = draft.url) {
+  const listOnly = adapterForURL(evidenceURL)?.listPriceOnly || adapterForURL(draft.url)?.listPriceOnly;
   return candidates[draft.kind].filter(key =>
     (draft[key] == null || draft[key] === "") && !dirty.includes(key) &&
-    !(key === "price" && (sourceOf(evidenceURL) === "러쉬" || sourceOf(draft.url) === "러쉬"))
+    !(key === "price" && listOnly)
   );
 }
 

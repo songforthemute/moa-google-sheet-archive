@@ -1,8 +1,10 @@
+import { adapterForURL, sites } from "./site-registry.js";
+import { evidenceLines } from "./evidence-lines.js";
 import { joinProductRows } from "./ai-product-fields.js";
-import { baseDraft, canonical, samePlacePage, sourceOf, regionCandidates } from "./model.js";
+import { baseDraft, canonical, samePlacePage, regionCandidates } from "./model.js";
 
 // This function runs in the page's isolated world. It has no external bindings.
-export async function readVisiblePage() {
+export async function readVisiblePage(siteId) {
   const visible = (selector) =>
     [...document.querySelectorAll(selector)].filter(
       (el) => el.getClientRects().length,
@@ -11,7 +13,7 @@ export async function readVisiblePage() {
     el.innerText?.trim() || el.getAttribute("aria-label") || "";
   // Restrict prices and chosen options to this product's purchase section.
   const firstText = (selector) => visible(selector).map(clean).find(Boolean) || "";
-  if (location.hostname === "place.map.kakao.com") {
+  if (siteId === "kakaoMap") {
     const menuSelector = ".section_product .list_goods .tit_item";
     const ready = () => {
       if (!document.querySelector(".unit_info .tit_place")) return false;
@@ -47,7 +49,7 @@ export async function readVisiblePage() {
       menuNames: visible(menuSelector).map(clean).filter(Boolean),
     };
   }
-  if (["www.oliveyoung.co.kr", "m.oliveyoung.co.kr"].includes(location.hostname)) {
+  if (siteId === "oliveYoung") {
     const header = '[class*="GoodsDetailInfo_goods-info__"] ';
     const before = firstText(header + '[data-qa-name="text-product-original-price"]');
     const display = firstText(header + '[class*="GoodsDetailInfo_price__"]');
@@ -76,7 +78,7 @@ export async function readVisiblePage() {
       },
     };
   }
-  if (location.hostname === "www.musinsa.com") {
+  if (siteId === "musinsa") {
     const desktop = !!firstText('[class*="FixedArea__Inner"] span[class*="GoodsName-sc-"]');
     const area = desktop ? '[class*="FixedArea__Inner"] ' : '[class*="TotalWrap__Inner"] ';
     const box = area + (desktop ? '[class*="Price__PriceTotalWrap"] ' : '[class*="Price__PriceTitle"] ');
@@ -98,7 +100,7 @@ export async function readVisiblePage() {
       },
     };
   }
-  if (["www.supplyroute.co.kr", "supplyroute.co.kr", "m.supplyroute.co.kr"].includes(location.hostname)) {
+  if (siteId === "supplyRoute") {
     const box = ".info-area .price-info ";
     const optionRows = visible("#totalProducts tr.option_product .product > span").map(clean);
     const selects = visible('select[id^="product_option_id"]');
@@ -197,19 +199,19 @@ export function readNaverPlace(root = document) {
 const cleanTitle = (s) =>
   s?.replace(/\s*[-|:]\s*(무인양품|UNIQLO KR|쿠팡|네이버지도).*$/, "").trim() ||
   "";
-function mainName(page, source) {
-  if (source.startsWith("네이버")) return page.title.split(/\s+:\s+/)[0].trim();
-  if (source === "쿠팡")
+function mainName(page, site) {
+  if (site.naverStore) return page.title.split(/\s+:\s+/)[0].trim();
+  if (site === sites.coupang)
     return (
       page.headings.find((h) => page.title.startsWith(h)) ||
       page.title.split(/\s+-\s+/)[0]
     );
-  if (source === "러쉬")
+  if (site === sites.lush)
     return (
       page.headings.find((h) => h.includes("_"))?.split("_")[0] ||
       page.title.replace(/^러쉬\s*/, "")
     );
-  if (source === "유니클로")
+  if (site === sites.uniqlo)
     return (
       page.headings.find((h) => page.title.includes(h)) ||
       cleanTitle(page.title)
@@ -229,11 +231,11 @@ function menuOptions(page) {
 }
 const placePath = (url) => new URL(url).pathname.match(/\/(restaurant|place)\/(\d+)(?:\/|$)/);
 export function extract(raw, frames) {
-  const source = sourceOf(raw);
-  if (!source)
+  const site = adapterForURL(raw);
+  if (!site)
     throw Error(unsupportedError);
   const result = {
-    source,
+    source: site.label,
     draft: baseDraft(canonical(raw)),
     address: "",
     regions: [],
@@ -253,14 +255,14 @@ export function extract(raw, frames) {
       "페이지 상세를 읽지 못했어요. 이름과 필요한 값을 입력해 주세요.";
     return result;
   }
-  if (source === "Google 지도" && !page.placeName)
+  if (site === sites.googleMap && !page.placeName)
     throw Error("Google 지도에서 저장할 식당의 장소 상세를 열어 주세요.");
-  if (source === "카카오맵" || source === "Google 지도") {
-    d.place = page.placeName === source ? "" : page.placeName || "";
+  if (site === sites.kakaoMap || site === sites.googleMap) {
+    d.place = page.placeName === site.label ? "" : page.placeName || "";
     d.cuisine = page.cuisine || "";
     result.address = d.area = page.roadAddress || "";
     // Maps may display the detail card before replacing the original search URL.
-    if (source === "Google 지도") {
+    if (site === sites.googleMap) {
       const link = new URL(d.url);
       if ((link.pathname.includes("/search/") || link.searchParams.has("q")) &&
           !link.searchParams.has("query_place_id")) {
@@ -314,7 +316,7 @@ export function extract(raw, frames) {
         "식당 상세 권한을 허용하면 주소와 메뉴 후보도 읽을 수 있어요.";
     return result;
   }
-  if (["무신사", "서플라이루트", "올리브영"].includes(source)) {
+  if (site.structuredProduct) {
     const info = page.product;
     if (!info?.name) {
       result.hint = "페이지 상세를 읽지 못했어요. 이름과 필요한 값을 입력해 주세요.";
@@ -331,8 +333,8 @@ export function extract(raw, frames) {
     if (!result.hint && !d.list && !d.price) result.hint = "판매가를 확인할 수 없어요. 필요하면 직접 입력해 주세요.";
     return result;
   }
-  const displayPriceField = source === "러쉬" ? "list" : "price";
-  d.name = mainName(page, source);
+  const displayPriceField = site.listPriceOnly ? "list" : "price";
+  d.name = mainName(page, site);
   if (!d.name) return result;
   const all = page.lines;
   const start = all.findIndex(
@@ -344,7 +346,7 @@ export function extract(raw, frames) {
   const lines = start < 0 ? [] : all.slice(start, start + 55);
   const area = lines.join(" ");
   const priceMatch = (re) => area.match(re)?.[1]?.replaceAll(",", "") || "";
-  if (source.startsWith("네이버")) {
+  if (site.naverStore) {
     d.list = priceMatch(/할인\s*전\s*가격\s*([\d,]+)\s*원/);
     d.price =
       priceMatch(/(?:할인\s*)?상품\s*가격\s*([\d,]+)\s*원/) ||
@@ -357,7 +359,7 @@ export function extract(raw, frames) {
       result.hint =
         "선택 옵션이 있는 상품이에요. 옵션과 해당 금액을 확인해 주세요.";
   } else {
-    if (["러쉬", "유니클로", "무인양품"].includes(source)) d.brand = source;
+    if (site.brand) d.brand = site.brand;
     // Stop before the options grid, shipping fees, related goods and review prices.
     const stop = lines.findIndex((x) =>
       /^(?:개당 중량|배송정보|장바구니에 담기|상품 리뷰|배송 :)/.test(x),
@@ -370,7 +372,7 @@ export function extract(raw, frames) {
     if (unique.length === 1) d[displayPriceField] = unique[0].replaceAll(",", "");
     else if (unique.length > 1)
       result.hint = "가격이 여러 개 표시돼요. 적용할 금액을 입력해 주세요.";
-    if (source === "유니클로")
+    if (site === sites.uniqlo)
       d.option = ["컬러", "사이즈"]
         .map((k) =>
           section
@@ -382,7 +384,7 @@ export function extract(raw, frames) {
         )
         .filter(Boolean)
         .join(" · ");
-    if (source === "러쉬" && /퍼퓸|향수/.test(lines.slice(0, 9).join(" ")))
+    if (site === sites.lush && /퍼퓸|향수/.test(lines.slice(0, 9).join(" ")))
       d.kind = "scent";
   }
   if (!d[displayPriceField] && !result.hint)
@@ -442,30 +444,31 @@ export const mapOrigin = "https://pcmap.place.naver.com/*";
 export const unsupportedError = "지원하는 쇼핑몰의 상품 또는 네이버 지도·카카오맵·Google 지도 식당 상세를 열어 주세요.";
 export async function inspectTab(tabId, expectedURL) {
   const tab = await chrome.tabs.get(tabId);
-  if (!sourceOf(tab.url))
+  const site = adapterForURL(tab.url);
+  if (!site)
     throw Error(unsupportedError);
-  const source = sourceOf(tab.url);
-  const map = source === "네이버 지도";
-  const reader = map ? readNaverPlace : source === "Google 지도" ? readGooglePlace : readVisiblePage;
+  const map = site === sites.naverMap;
+  const reader = map ? readNaverPlace : site === sites.googleMap ? readGooglePlace : readVisiblePage;
   const withFrames =
     map && (await chrome.permissions.contains({ origins: [mapOrigin] }));
+  const args = reader === readVisiblePage ? [site.id] : [];
   let frames;
   try {
     frames = await chrome.scripting.executeScript({
       target: { tabId, allFrames: withFrames },
-      func: reader,
+      func: reader, args,
     });
   } catch (e) {
     if (!withFrames) throw e;
     frames = await chrome.scripting.executeScript({
       target: { tabId },
-      func: reader,
+      func: reader, args,
     });
   }
   const main = frames.find((f) => f.frameId === 0)?.result;
   if (expectedURL && main && !samePlacePage(expectedURL, main.url))
     throw Error("현재 페이지가 바뀌었거나 읽을 수 없어요. 다시 열어 주세요.");
-  if (!main || !sourceOf(main.url))
+  if (!main || adapterForURL(main.url) !== site)
     throw Error("페이지가 바뀌었어요. 상품을 연 뒤 다시 읽어 주세요.");
   const pages = [
     main,
@@ -492,13 +495,6 @@ export async function inspectTab(tabId, expectedURL) {
       lines.push(p.product?.name && "상품명: " + p.product.name, p.product?.brand && "브랜드: " + p.product.brand, p.headings?.[0], p.title, ...joinProductRows(p.lines || []), ...(p.headings || []));
     }
   }
-  let length = 0;
-  result.aiEvidence = [];
-  for (const line of new Set(lines.map(s => s?.trim()).filter(Boolean))) {
-    if (line.length > 200) continue;
-    if (length + line.length > 1350) break;
-    result.aiEvidence.push(line);
-    length += line.length + 1;
-  }
+  result.aiEvidence = evidenceLines(lines);
   return result;
 }

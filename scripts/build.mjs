@@ -1,3 +1,4 @@
+import { adapterPermissions } from "../src/site-registry.js";
 import {buildWllama} from "./build-wllama.mjs";
 import { build } from "esbuild";
 import { readFile, writeFile, cp, mkdir } from "node:fs/promises";
@@ -27,15 +28,7 @@ const manifest = {
   ),
   background: { service_worker: "worker.js", type: "module" },
   permissions: ["activeTab", "scripting", "storage", "identity", "sidePanel"],
-  host_permissions: [
-    "sheets.googleapis.com", "www.coupang.com", "m.coupang.com", "mc.coupang.com",
-    "m.oliveyoung.co.kr", "m.supplyroute.co.kr", "www.oliveyoung.co.kr", "www.musinsa.com", "www.supplyroute.co.kr", "supplyroute.co.kr",
-    "www.lush.co.kr", "lush.co.kr", "www.uniqlo.com", "mujikorea.co.kr",
-    "www.mujikorea.co.kr", "brand.naver.com", "smartstore.naver.com",
-    "m.smartstore.naver.com", "m.brand.naver.com", "m.map.naver.com", "place.map.kakao.com", "map.naver.com", "pcmap.place.naver.com", "m.place.naver.com", "naver.me",
-  ].map((host) => "https://" + host + "/*").concat(
-    ["www.google.com", "google.com", "maps.google.com", "www.google.co.kr", "google.co.kr", "maps.google.co.kr"].map((host) => "https://" + host + "/maps*"),
-  ),
+  host_permissions: ["https://sheets.googleapis.com/*", ...adapterPermissions],
 };
 const projectConfig = JSON.parse(await readFile("google-client.json", "utf8"));
 const client = (

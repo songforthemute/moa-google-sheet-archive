@@ -1,3 +1,6 @@
+import { adapterForURL } from "./site-registry.js";
+export { canonical, canOpenArchiveURL, samePlacePage, sourceOf } from "./site-registry.js";
+
 export const tabs = {
   buy: "구매 아카이브",
   scent: "향수 아카이브",
@@ -105,94 +108,6 @@ export const choices = {
     "기타",
   ],
 };
-function supplyProductId(url) {
-  if (url.pathname === "/product/detail.html") {
-    const id = url.searchParams.get("product_no");
-    return /^\d+$/.test(id || "") ? id : null;
-  }
-  return url.pathname.match(/^\/product\/[^/]+\/(\d+)(?:\/category\/\d+(?:\/display\/\d+)?)?\/?$/)?.[1];
-}
-// The mobile map app landing page carries the selected place ID in its query.
-function mobileMapPlace(url) {
-  if (url.hostname !== "m.map.naver.com" || url.pathname !== "/appLink.naver") return null;
-  const query = url.searchParams;
-  const id = query.get("pinId");
-  return query.get("pinType") === "site" && query.get("appTargetPage") === "place"
-    && /^\d+$/.test(id || "") && (!query.has("id") || query.get("id") === id) ? id : null;
-}
-function oliveProduct(url) {
-  const mobile = url.hostname === "m.oliveyoung.co.kr";
-  const detail = mobile ? ["/m/G.do", "/m/goods/getGoodsDetail.do"].includes(url.pathname)
-    : url.hostname === "www.oliveyoung.co.kr" && url.pathname === "/store/goods/getGoodsDetail.do";
-  const bridge = mobile && url.pathname === "/m/common/snsBridge.do" && url.searchParams.get("sndType") === "goods";
-  const id = detail ? url.searchParams.get("goodsNo") : bridge ? url.searchParams.get("sndVal") : null;
-  return /^[A-Z]\d+$/.test(id || "") ? id : null;
-}
-const googleMapHosts = ["www.google.com", "google.com", "maps.google.com", "www.google.co.kr", "google.co.kr", "maps.google.co.kr"];
-function isGoogleMap(url) {
-  if (!googleMapHosts.includes(url.hostname)) return false;
-  if (/^\/maps\/(?:place|search)\/[^/]/.test(url.pathname)) return true;
-  if (/^\/maps\/search\/?$/.test(url.pathname)) return !!url.searchParams.get("query");
-  if (/^\/maps\/?$/.test(url.pathname) || (url.hostname.startsWith("maps.") && url.pathname === "/"))
-    return /^\d+$/.test(url.searchParams.get("cid") || "") || !!url.searchParams.get("q");
-  return false;
-}
-// Short share URLs may be opened by the editor. Only their final Maps page is inspected.
-export function canOpenArchiveURL(raw) {
-  if (sourceOf(raw)) return true;
-  try {
-    const url = new URL(raw);
-    return url.origin === "https://maps.app.goo.gl" && !url.username && !url.password &&
-      /^\/[A-Za-z0-9]+\/?$/.test(url.pathname);
-  } catch { return false; }
-}
-export function sourceOf(raw) {
-  try {
-    const u = new URL(raw),
-      host = u.hostname,
-      path = u.pathname;
-    if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
-    if (
-      [
-        "map.naver.com",
-        "pcmap.place.naver.com",
-        "m.place.naver.com",
-        "naver.me",
-      ].includes(host) || mobileMapPlace(u)
-    )
-      return "네이버 지도";
-    if (host === "place.map.kakao.com" && /^\/\d+\/?$/.test(path)) return "카카오맵";
-    if (isGoogleMap(u)) return "Google 지도";
-    if (oliveProduct(u))
-      return "올리브영";
-    if (host === "www.musinsa.com" && /^\/products\/\d+\/?$/.test(path))
-      return "무신사";
-    if (["www.supplyroute.co.kr", "supplyroute.co.kr", "m.supplyroute.co.kr"].includes(host) && supplyProductId(u))
-      return "서플라이루트";
-    if (["brand.naver.com", "m.brand.naver.com"].includes(host) && /\/products\/\d+/.test(path))
-      return "네이버 브랜드스토어";
-    if (["smartstore.naver.com", "m.smartstore.naver.com"].includes(host) && /\/products\/\d+/.test(path))
-      return "네이버 스마트스토어";
-    if (
-      ["www.coupang.com", "m.coupang.com", "mc.coupang.com"].includes(host) &&
-      /\/products\/\d+|\/ssr\/sdp\/link/.test(path)
-    )
-      return "쿠팡";
-    if (
-      ["www.lush.co.kr", "lush.co.kr"].includes(host) &&
-      /\/products\/view\//.test(path)
-    )
-      return "러쉬";
-    if (host === "www.uniqlo.com" && /\/kr\/ko\/products\//.test(path))
-      return "유니클로";
-    if (
-      ["mujikorea.co.kr", "www.mujikorea.co.kr"].includes(host) &&
-      /\/products\/view\//.test(path)
-    )
-      return "무인양품";
-  } catch {}
-  return null;
-}
 export function pageLink(raw) {
   try {
     const url = new URL(raw);
@@ -206,51 +121,6 @@ export function validateDraft(d) {
   if (!Object.hasOwn(columns, d.kind) || !draftTitle(d))
     throw Error(d.kind === "film" ? "영화 제목을 입력해 주세요." : d.kind === "food" ? "식당명을 입력해 주세요." : "제품명을 입력해 주세요.");
   if (d.url && !pageLink(d.url)) throw Error("출처 링크를 확인해 주세요.");
-}
-export function canonical(raw) {
-  const url = new URL(raw);
-  if (sourceOf(raw) === "카카오맵") return url.origin + url.pathname.replace(/\/$/, "");
-  if (isGoogleMap(url)) {
-    const feature = url.pathname.match(/!1s0x[0-9a-f]+(?:%3A|:)0x([0-9a-f]{1,16})(?=!|\/|$)/i);
-    const cid = feature ? BigInt("0x" + feature[1]).toString() : url.searchParams.get("cid");
-    if (/^\d+$/.test(cid || "")) return "https://www.google.com/maps?cid=" + cid;
-    for (const key of ["hl", "entry", "g_ep", "g_st", "utm_source", "utm_medium", "utm_campaign"])
-      url.searchParams.delete(key);
-    url.hash = "";
-    return url.href;
-  }
-  const mobilePlace = mobileMapPlace(url);
-  if (mobilePlace) return "https://map.naver.com/p/entry/place/" + mobilePlace;
-  const place = url.pathname.match(/\/(?:place|restaurant)\/(\d+)(?:\/|$)/);
-  if (sourceOf(raw) === "네이버 지도" && place)
-    return "https://map.naver.com/p/entry/place/" + place[1];
-  if (sourceOf(raw) === "서플라이루트") {
-    const params = new URLSearchParams({ product_no: supplyProductId(url) });
-    if (url.searchParams.get("item_code")) params.set("item_code", url.searchParams.get("item_code"));
-    return "https://www.supplyroute.co.kr/product/detail.html?" + params;
-  }
-  if (sourceOf(raw) === "올리브영")
-    return "https://www.oliveyoung.co.kr/store/goods/getGoodsDetail.do?goodsNo=" + oliveProduct(url);
-  if (sourceOf(raw) === "무신사") return url.origin + url.pathname.replace(/\/$/, "");
-  if (["m.smartstore.naver.com", "m.brand.naver.com"].includes(url.hostname)) url.hostname = url.hostname.slice(2);
-  const keep = new URLSearchParams();
-  for (const k of [
-    "itemId",
-    "vendorItemId",
-    "colorDisplayCode",
-    "sizeDisplayCode",
-  ])
-    if (url.searchParams.has(k)) keep.set(k, url.searchParams.get(k));
-  url.hash = "";
-  url.search = keep.toString();
-  return url.href;
-}
-// Naver updates map coordinates and placePath after the selected restaurant has opened.
-export function samePlacePage(expected, actual) {
-  if (expected === actual) return true;
-  if (sourceOf(expected) !== "네이버 지도" || sourceOf(actual) !== "네이버 지도") return false;
-  const place = canonical(expected);
-  return /^https:\/\/map\.naver\.com\/p\/entry\/place\/\d+$/.test(place) && place === canonical(actual);
 }
 export function regionCandidates(address = "", near = "") {
   const words = address.split(/\s+/);
@@ -296,7 +166,7 @@ export function baseDraft(url) {
     url,
     status: "구매검토",
     visit: "가고싶은곳",
-    kind: ["네이버 지도", "카카오맵", "Google 지도"].includes(sourceOf(url)) ? "food" : "buy",
+    kind: adapterForURL(url)?.kind ?? "buy",
     name: "",
     place: "",
     price: "",

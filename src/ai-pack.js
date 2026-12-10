@@ -1,3 +1,4 @@
+import { ModelBusyError } from "./ai-errors.js";
 import legacy from "./qwen-files.json" with { type: "json" };
 import { ggufFolder, modelDirectory } from "./ai-models.js";
 const resultKey = (pack) => "aiSuggestions-" + pack.id + "-" + pack.revision;
@@ -107,7 +108,7 @@ export function withPack(fn) {
     "moa-ai-pack",
     { ifAvailable: true },
     (lock) => {
-      if (!lock) throw Error("다른 화면에서 AI를 사용 중입니다.");
+      if (!lock) throw new ModelBusyError();
       return fn();
     },
   );

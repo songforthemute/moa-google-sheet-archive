@@ -1,6 +1,8 @@
+import { adapterForURL, sites } from "./site-registry.js";
+import { evidenceLines, maxEvidenceLineLength } from "./evidence-lines.js";
 import { joinProductRows } from "./ai-product-fields.js";
 import { inspectTab } from "./extract.js";
-import { baseDraft, pageLink, samePlacePage, sourceOf } from "./model.js";
+import { baseDraft, pageLink, samePlacePage } from "./model.js";
 
 export function newArchivePage(kind, mode, snapshot) {
   const url = snapshot?.url || "";
@@ -8,26 +10,24 @@ export function newArchivePage(kind, mode, snapshot) {
     mode,
     source: mode === "ai" ? new URL(url).hostname : "직접 입력",
     draft: { ...baseDraft(url), kind },
-    aiEvidence: (kind === "buy" || kind === "scent") ? joinProductRows(snapshot?.lines || []) : snapshot?.lines || [],
+    aiEvidence: evidenceLines((kind === "buy" || kind === "scent") ? joinProductRows(snapshot?.lines || []) : snapshot?.lines || []),
     regions: [],
     menus: [],
   };
 }
 
 // Runs on an explicit request in the top frame. Never read free-text form values.
-export function readArchiveText(expectedURL, kind) {
+export function readArchiveText(expectedURL, kind, maxLineLength) {
   if (expectedURL && location.href !== expectedURL) return null;
   if (!["http:", "https:"].includes(location.protocol)) return null;
   const lines = [];
-  let remaining = 1350;
   function add(text) {
     const line = (text || "")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, Math.min(200, remaining));
+      .slice(0, maxLineLength + 1);
     if (line && line !== lines.at(-1)) {
       lines.push(line);
-      remaining -= line.length;
     }
   }
   const excluded =
@@ -84,7 +84,6 @@ export function readArchiveText(expectedURL, kind) {
   const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
   for (
     let node, count = 0;
-    remaining > 0 &&
     lines.length < 80 &&
     count < 8000 &&
     (node = walker.nextNode());
@@ -96,7 +95,7 @@ export function readArchiveText(expectedURL, kind) {
   return { url: location.href, lines };
 }
 export async function captureArchivePage(target, kind) {
-  if (kind === "food" && sourceOf(target.url) === "네이버 지도") {
+  if (kind === "food" && adapterForURL(target.url) === sites.naverMap) {
     const place = await inspectTab(target.id, target.url);
     if (!samePlacePage(target.url, (await chrome.tabs.get(target.id)).url))
       throw Error("현재 페이지가 바뀌었거나 읽을 수 없어요. 다시 열어 주세요.");
@@ -109,7 +108,7 @@ export async function captureArchivePage(target, kind) {
     const frames = await chrome.scripting.executeScript({
       target: { tabId: target.id },
       func: readArchiveText,
-      args: [target.url || "", kind],
+      args: [target.url || "", kind, maxEvidenceLineLength],
     });
     result = frames[0]?.result;
   } catch {

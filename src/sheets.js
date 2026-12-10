@@ -1,3 +1,4 @@
+import { shouldUpdateField } from "./record-update.js";
 import {
   tabs,
   labels,
@@ -6,9 +7,13 @@ import {
   dateSerial,
   parseWon,
   recordName,
-  canonical, sourceOf, pageLink, validateDraft,
+  validateDraft,
 } from "./model.js";
+import { matchesRecord } from "./record-identity.js";
 
+const headerRowIndex = 1;
+const firstRecordIndex = headerRowIndex + 1;
+const headerRange = [headerRowIndex + 1, headerRowIndex + 1].join(":");
 const root = "https://sheets.googleapis.com/v4/spreadsheets";
 const keyText = (s) => String(s || "").replace(/\s+/g, "");
 export function sheetId(input) {
@@ -96,7 +101,7 @@ export async function connect(input) {
   for (const kind of Object.keys(tabs)) {
     const sheet = data.sheets.find((s) => s.properties.title === tabs[kind]);
     if (sheet) {
-      const header = (await values(id, kind, "2:2"))[0] || [];
+      const header = (await values(id, kind, headerRange))[0] || [];
       let map;
       try {
         map = mapHeaders(header, kind);
@@ -106,9 +111,9 @@ export async function connect(input) {
         filmHeadersError = error;
         continue;
       }
-      const rules = await templateRows(id, kind, [2], map, sheet.properties.gridProperties.rowCount);
+      const rules = await templateRows(id, kind, [firstRecordIndex], map, sheet.properties.gridProperties.rowCount);
       dropdowns[kind] = Object.fromEntries(Object.entries(map).flatMap(([key, col]) => {
-        const items = listValues(rules.get(2)?.[col]?.dataValidation);
+        const items = listValues(rules.get(firstRecordIndex)?.[col]?.dataValidation);
         return items?.length ? [[key, items]] : [];
       }));
       available.push(kind);
@@ -163,7 +168,7 @@ export async function createArchive() {
       const sheetId = copies[title];
       return [
         { updateSheetProperties: { properties: { sheetId, title }, fields: "title" } },
-        { updateCells: { range: { sheetId, startRowIndex: 2 }, fields: "userEnteredValue,note" } },
+        { updateCells: { range: { sheetId, startRowIndex: firstRecordIndex }, fields: "userEnteredValue,note" } },
       ];
     });
     requests.push({ deleteSheet: { sheetId: 0 } },
@@ -222,30 +227,17 @@ export function cellFor(key, d, map) {
   const s = key === "name" ? recordName(d) : d[key];
   return s ? stringCell(s) : {};
 }
-function eqLink(a, b) {
-  try {
-    if (!a || !b) return false;
-    if (sourceOf(a) && sourceOf(b)) return canonical(a) === canonical(b);
-    return !!pageLink(a) && pageLink(a) === pageLink(b);
-  } catch {
-    return false;
-  }
-}
-export function findMatch(rows, map, d) {
-  for (let i = rows.length - 1; i >= 2; i--) {
+export function findMatch(rows, map, draft) {
+  for (let i = rows.length - 1; i >= firstRecordIndex; i--) {
     const row = rows[i] || [];
-    if (d.kind === "film") {
-      if (d.title && row[map.title] === d.title) return i;
-      continue;
-    }
-    const name = row[map[d.kind === "food" ? "place" : "name"]];
-    if (d.kind === "food" && eqLink(row[map.url], d.url)) return i;
-    if (
-      name === (d.kind === "food" ? d.place : recordName(d)) &&
-      (eqLink(row[map.url], d.url) ||
-        (d.kind === "food" && row[map.area] && row[map.area] === d.area))
-    )
-      return i;
+    const stored = {
+      title: row[map.title],
+      place: row[map.place],
+      area: row[map.area],
+      url: row[map.url],
+      name: row[map.name],
+    };
+    if (matchesRecord(stored, draft)) return i;
   }
   return -1;
 }
@@ -269,7 +261,7 @@ async function templateRows(id, kind, indices, map, rowCount, includeFormat = fa
   const lastColumn = letter(Math.max(...Object.values(map)));
   const result = new Map();
   for (const index of new Set(indices)) {
-    if (index < 2 || index >= rowCount) continue;
+    if (index < firstRecordIndex || index >= rowCount) continue;
     query.append("ranges", a1(kind, "A" + (index + 1) + ":" + lastColumn + (index + 1)));
   }
   if (!query.has("ranges")) return result;
@@ -295,7 +287,7 @@ export async function saveRecord({
     )?.properties;
   if (!sheet) throw Error("대상 탭이 없어요. 연결할 시트를 확인해 주세요.");
   const rows = await values(id, d.kind, "1:" + sheet.gridProperties.rowCount);
-  const map = mapHeaders(rows[1] || [], d.kind);
+  const map = mapHeaders(rows[headerRowIndex] || [], d.kind);
   const found = findMatch(rows, map, d),
     existing = rows[found];
   if (
@@ -315,7 +307,7 @@ export async function saveRecord({
   const update = decision === "update";
   const idx = update ? found : rows.length;
   // Prefer the destination's blank template row, then a known template or adjacent row.
-  const exemplars = [idx, 2, idx - 1];
+  const exemplars = [idx, firstRecordIndex, idx - 1];
   const templates = await templateRows(id, d.kind, exemplars, map, sheet.gridProperties.rowCount, true);
   const requests = [];
   if (!update) {
@@ -336,25 +328,18 @@ export async function saveRecord({
           startIndex: idx,
           endIndex: idx + 1,
         },
-        inheritFromBefore: idx > 2,
+        inheritFromBefore: idx > firstRecordIndex,
       },
     });
   }
-  const always = ["url", "name", "place", "brand", "list", "price"];
   for (const key of columns[d.kind]) {
-    if (
-      update &&
-      !dirty.includes(key) &&
-      !(d.kind === "food" && ["area", "menu", "cuisine"].includes(key) && !existing[map[key]] && d[key]) &&
-      !(always.includes(key) && d[key] !== "" && d[key] != null) &&
-      key !== "discount"
-    )
-      continue;
+    // Sheets recalculates the discount formula; the other columns store draft values.
+    if (update && key !== "discount" && !shouldUpdateField(key, d, existing[map[key]], dirty)) continue;
     const cell = cellFor(key, d, map);
     const col = map[key];
     const destinationFormat = templates.get(idx)?.[col]?.userEnteredFormat;
     const templateFormat = !update && (destinationFormat || templates.get(idx - 1)?.[col]?.userEnteredFormat ||
-      templates.get(2)?.[col]?.userEnteredFormat);
+      templates.get(firstRecordIndex)?.[col]?.userEnteredFormat);
     let fields = "userEnteredValue";
     if (templateFormat) {
       cell.userEnteredFormat = { ...cell.userEnteredFormat, ...templateFormat };

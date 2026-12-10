@@ -4,12 +4,12 @@
 
 ## Chrome에 설치하기
 
-[모아두기 v0.1.40 설치용 ZIP 다운로드](https://github.com/songforthemute/moa-google-sheet-archive/releases/download/v0.1.40/moa-archive-dev-0.1.40.zip)
+[모아두기 v0.1.41 설치용 ZIP 다운로드](https://github.com/songforthemute/moa-google-sheet-archive/releases/download/v0.1.41/moa-archive-dev-0.1.41.zip)
 
 1. 데스크톱 Chrome 116 이상에서 위 ZIP을 내려받아 압축을 풀고, 폴더를 계속 사용할 위치에 둡니다. Chrome은 이 폴더에서 확장을 실행합니다.
 2. 주소창에 `chrome://extensions`를 입력하고 오른쪽 위의 **개발자 모드**를 켭니다.
 3. **압축해제된 확장 프로그램을 로드합니다**를 누르고, 압축을 푼 폴더 중 `manifest.json`이 바로 보이는 폴더를 선택합니다.
-4. 확장 목록에 **모아두기 · 큐레이션 아카이브**와 버전 **0.1.40**이 표시되면 설치가 끝납니다. Chrome 툴바의 확장 프로그램 메뉴(퍼즐 아이콘)에서 모아두기를 고정하면 쉽게 열 수 있습니다.
+4. 확장 목록에 **모아두기 · 큐레이션 아카이브**와 버전 **0.1.41**이 표시되면 설치가 끝납니다. Chrome 툴바의 확장 프로그램 메뉴(퍼즐 아이콘)에서 모아두기를 고정하면 쉽게 열 수 있습니다.
 
 ## 첫 기록 테스트하기
 

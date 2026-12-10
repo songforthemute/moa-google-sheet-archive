@@ -1,3 +1,4 @@
+import { removeTabDrafts } from "./draft-session.js";
 import { connect, createArchive, saveRecord } from "./sheets.js";
 
 import { localSave, localConnection } from "./local.js";
@@ -40,7 +41,7 @@ chrome.action.onClicked.addListener((tab) => {
   }
 });
 
-chrome.tabs.onRemoved.addListener(id => { chrome.storage.session.remove("free-entry:" + id).catch(console.error); });
+chrome.tabs.onRemoved.addListener(id => removeTabDrafts(id).catch(console.error));
 
 let queue = Promise.resolve();
 async function openPanel(msg) {
