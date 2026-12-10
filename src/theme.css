@@ -1,0 +1,71 @@
+@import "@seed-design/css/base.css";
+
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("pretendard/dist/web/variable/woff2/PretendardVariable.woff2")
+    format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-family: var(--seed-font-family);
+  font-size: var(--seed-font-size-t5);
+  line-height: var(--seed-line-height-t5);
+  font-weight: var(--seed-font-weight-regular);
+  color: var(--seed-color-fg-neutral);
+  background: var(--seed-color-bg-layer-default);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+p,
+h1,
+h2,
+h3 {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button,
+select {
+  cursor: pointer;
+  color: inherit;
+}
+button:disabled,
+select:disabled {
+  cursor: default;
+}
+:where(a, button, select, summary):focus-visible {
+  outline: 2px solid var(--seed-color-stroke-focus-ring);
+  outline-offset: 2px;
+}
+a {
+  color: var(--seed-color-fg-neutral);
+  text-underline-offset: 0.18em;
+}
+strong,
+b {
+  font-weight: var(--seed-font-weight-bold);
+}
+svg {
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+  :root { --seed-feedback-scale: 1; }
+  .seed-slider__thumb[data-thumb-dragging]::after { transform: none; }
+}
